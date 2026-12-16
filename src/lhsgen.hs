@@ -4,7 +4,7 @@ where
 
 import System.Random(StdGen,randomR,newStdGen)
 import Control.Monad.State(get,put,State,evalState)
-import Control.Monad(unless)
+import Control.Monad(unless,replicateM)
 import System.Console.CmdArgs
    ( summary, (+=), cmdArgs_ )
 import Data.List (intercalate)
@@ -73,24 +73,28 @@ it returns a list of structures (shapes) containing
            - a list of arguments for operators (also shapes) -}
 genShape:: Int -> Int -> Params -> State StdGen [Shape]
 genShape 0 _ _ = return []
-genShape n 0 p =
-      do r <- nextR
-         let numDisj = choose (read $ csize p) r
-         rest <- genShape (n-1) 0 p
-         return $ (Shp numDisj []):rest
-genShape n maxdepth p =
-    do r <- nextR
-       r2 <- nextR
-       let numDisj = choose (read $ csize p) r
-       let pc = fromIntegral (pop p * numDisj) * (0.01::Double)
-       let floorpc = floor pc
-       let ceilingpc = ceiling pc
-       let numProps = if floorpc == ceilingpc || ((fromIntegral r2 * 0.01) < (fromIntegral ceilingpc - pc))
-                       then floorpc
-                       else ceilingpc
-       rest    <- genShape (n-1) maxdepth p
-       restint <- genShape (numDisj - numProps) (maxdepth-1) p
-       return $ (Shp numProps restint):rest
+genShape n 0 p = do
+      r <- randomInt (1,100)
+      let numDisj = choose (read $ csize p) r
+      rest <- genShape (n-1) 0 p
+      return $ (Shp numDisj []):rest
+genShape n maxdepth p = do
+    r <- randomInt (1,100)
+    r2 <- randomInt (1,100)
+    let numDisj = choose (read $ csize p) r
+        pc = fromIntegral (pop p * numDisj) * 0.01
+        numProps = roundRandomly pc r2
+    rest <- genShape (n-1) maxdepth p
+    restint <- genShape (numDisj - numProps) (maxdepth-1) p
+    return $ Shp numProps restint : rest
+
+roundRandomly :: Double -> Int -> Int
+roundRandomly x r =
+    let lo = floor x
+        hi = ceiling x
+    in if lo == hi || fromIntegral r * 0.01 < fromIntegral hi - x
+       then lo
+       else hi
 
 {- genDisjunct : Given a shape,
                  the current set of parameters,
@@ -98,8 +102,8 @@ genShape n maxdepth p =
          an atom,
    it chooses the atoms and the operators to fill the shape and turn it into a formula,
    which will not include said atom in its top level -}
-genDisjunct:: Shape -> Params -> Formula -> State StdGen Formula
-genDisjunct (Shp nump sh) p bannedAtom = do
+genDisjunct:: Params -> Formula -> Shape -> State StdGen Formula
+genDisjunct p bannedAtom (Shp nump sh) = do
         props <- genProp nump p bannedAtom
         ops <- genOps sh p
         return $ For (props++ops)
@@ -111,9 +115,8 @@ genDisjunct (Shp nump sh) p bannedAtom = do
 it returns the required number of atoms -}
 genProp :: Int -> Params -> Formula -> State StdGen [Formula]
 genProp 0 _ _ = return []
-genProp nump p bannedAtom =
-    do
-       rn  <- nextR
+genProp nump p bannedAtom = do
+       rn  <- randomInt (1,100)
        res <- genProp (nump-1) p bannedAtom
        let avail = takeUsedP (replicate (pvars p) 1) (bannedAtom:res)
        let prop = choose avail rn
@@ -130,39 +133,26 @@ takeUsedP l (_:fl) = takeUsedP l fl
 -- genOps : Given a list of shapes (formula structures), returns the
 -- formulas resulting from filling in the blanks in the shapes.
 genOps :: [Shape] -> Params -> State StdGen [Formula]
-genOps [] _ = return []
-genOps (s:shapes) p = do
-       -- BOX Case (the only case)
-       orform <- genDisjunct s p (For [])
-       rel <- nextRn 2 -- 2 because 2 modalities: {H,S} TODO Instead of Int, use data Player = H | S ?
-       f <- randNeg (Fbox rel orform) (pneg p)
-       res <- genOps shapes p
-       return (f:res)
-
+genOps shapes p = mapM genOp shapes
+  where genOp s = do
+          orform <- genDisjunct p (For []) s
+          rel <- randomInt (1,2)
+          randNeg (Fbox rel orform) (pneg p)
 
 randNeg:: Formula -> Int -> State StdGen Formula
-randNeg f n = do rn <- nextR
+randNeg f n = do rn <- randomInt (1,100)
                  return $ if n > rn then f else Fnot f
 
 genDisjunctList :: [Shape] -> Params -> State StdGen [Formula]
-genDisjunctList [] _ = return []
-genDisjunctList (s:shapes) p =
-    do disj <- genDisjunct s p (For [])
-       rdisj <- genDisjunctList shapes p
-       return (disj:rdisj)
+genDisjunctList shapes p = mapM (genDisjunct p (For [])) shapes
 
-generateFormula ::  Params -> State StdGen String
-generateFormula p =
-    do shapes <- genShape (numclauses p) (gdepth p) p
-       forms <- genDisjunctList shapes p
-       return (simpleOutput forms)
+generateFormula :: Params -> State StdGen String
+generateFormula p = do
+    shapes <- genShape (numclauses p) (gdepth p) p
+    simpleOutput <$> genDisjunctList shapes p
 
-generateFormulaList ::  Int -> Params -> State StdGen [String]
-generateFormulaList 0 _ = return []
-generateFormulaList n p =
-  do frm <- generateFormula p
-     lfrm <- generateFormulaList (n-1) p
-     return (frm:lfrm)
+generateFormulaList :: Int -> Params -> State StdGen [String]
+generateFormulaList n p = replicateM n (generateFormula p)
 
 -- writeList : Given a filename, and a list of strings,
 --             writes the strings to a file with that name
@@ -172,19 +162,12 @@ writeList fname n (f:fl)
   = do writeFile (fname ++ "." ++ show n ++ ".cnf") f
        writeList fname (n-1) fl
 
--- nextR : Returns a fresh random number, range 1-100
-nextR :: State StdGen Int
-nextR = do gen <- get
-           let (num, newgen) = randomR (1,100) gen
-           put newgen
-           return num
-
--- nextR : Returns a fresh random number, range 1-n
-nextRn :: Int -> State StdGen Int
-nextRn n = do gen <- get
-              let (num, newgen) = randomR (1,n) gen
-              put newgen
-              return num
+randomInt :: (Int, Int) -> State StdGen Int
+randomInt range = do
+    gen <- get
+    let (num, newgen) = randomR range gen
+    put newgen
+    return num
 
 renderFormula :: Formula -> String
 renderFormula formula = case formula of
@@ -194,7 +177,4 @@ renderFormula formula = case formula of
     Fbox r f  -> "[R" ++ show r ++ "](" ++ renderFormula f ++ ")"
 
 simpleOutput :: [Formula] -> String
-simpleOutput input = unlines $ "begin":addSemicolon (map renderFormula input) ++ ["end"]
-
-addSemicolon :: [String] -> [String]
-addSemicolon xs = map (\x -> x ++ ";") xs
+simpleOutput fs = unlines $ ["begin"] ++ map ((++ ";") . renderFormula) fs ++ ["end"]
