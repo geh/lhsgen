@@ -9,7 +9,8 @@ defaultParams :: Annotate Ann
 defaultParams = record Params{}
              [ numinst       := 1 += name "#" += help "Number of Instances to Generate"
              , numclauses    := 5 += name "c" += name "num-clauses" += help "Number of Clauses to Generate per Instance"
-             , csize         := "[0,0,1]" += name "clause-size" += help "Size of a Clause (ie [1,1,1] means same chance for length 1,2 or 3). Default: [0,0,1]"
+             , csize         := "[0,0,1]" += name "clause-size"
+                                          += help "Clause-size distribution (list of relative weights: position 1 = size 1, position 2 = size 2, etc.). Default: [0,0,1] (always size 3)."
              , gdepth        := 6  += name "global-depth" += help "Global (maximum) depth"
              , pvars         := 5  += name "prop-vars"   += help "Number of prop vars"
              , pneg          := 50 += name "proba-neg"   += help "Probability of a negation"
