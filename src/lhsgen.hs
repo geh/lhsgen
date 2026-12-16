@@ -5,21 +5,20 @@ where
 import System.Random(StdGen,randomR,newStdGen)
 import Control.Monad.State(get,put,State,evalState)
 import Control.Monad(unless,replicateM)
-import System.Console.CmdArgs
-   ( summary, (+=), cmdArgs_ )
+import System.Console.CmdArgs ( summary, (+=), cmdArgs_ )
 import Data.List (intercalate)
 
 import Params
 
 data Formula
-    = Fprop {- Player -} Int
+    = Fprop Player Int
     | Fnot  Formula
     | For  [Formula]
-    | Fbox Int Formula -- TODO : Int ---> Player
+    | Fbox Player Formula
 --  | TODO Nabla
    deriving Show
 
--- data Player = H | S deriving (Eq, Show)
+data Player = L | R deriving (Eq, Show)
 
 data Shape = Shp Int [Shape] deriving Show
 
@@ -118,17 +117,26 @@ genProp 0 _ _ = return []
 genProp nump p bannedAtom = do
        rn  <- randomInt (1,100)
        res <- genProp (nump-1) p bannedAtom
-       let avail = takeUsedP (replicate (pvars p) 1) (bannedAtom:res)
-       let prop = choose avail rn
-       f <- randNeg (Fprop prop) (pneg p)
+       rp <- randomPlayer
+       let avail = takeUsedP rp (replicate (pvars p) 1) (bannedAtom:res)
+           prop = choose avail rn
+       f <- randNeg (Fprop rp prop) (pneg p)
        return (f:res)
 
 -- takeUsedP : Removes from the bitmap of all possible proposition symbols those already used
-takeUsedP :: [Int] -> [Formula] -> [Int]
-takeUsedP l [] = l
-takeUsedP l (Fprop n:fl) = takeUsedP ( take (n-1) l ++(0:drop n l)) fl
-takeUsedP l (Fnot (Fprop n):fl) = takeUsedP ( take (n-1) l ++ (0:drop n l)) fl
-takeUsedP l (_:fl) = takeUsedP l fl
+takeUsedP :: Player -> [Int] -> [Formula] -> [Int]
+takeUsedP _ l [] = l
+takeUsedP player l (Fprop pl n:fl)
+    | player == pl = takeUsedP player (remove n l) fl
+    | otherwise    = takeUsedP player l fl
+takeUsedP player l (Fnot (Fprop pl n):fl)
+    | player == pl = takeUsedP player (remove n l) fl
+    | otherwise    = takeUsedP player l fl
+takeUsedP player l (_:fl) = takeUsedP player l fl
+
+remove :: Int -> [Int] -> [Int]
+remove n l = take (n-1) l ++ (0 : drop n l)
+
 
 -- genOps : Given a list of shapes (formula structures), returns the
 -- formulas resulting from filling in the blanks in the shapes.
@@ -136,7 +144,7 @@ genOps :: [Shape] -> Params -> State StdGen [Formula]
 genOps shapes p = mapM genOp shapes
   where genOp s = do
           orform <- genDisjunct p (For []) s
-          rel <- randomInt (1,2)
+          rel <- randomPlayer
           randNeg (Fbox rel orform) (pneg p)
 
 randNeg:: Formula -> Int -> State StdGen Formula
@@ -169,12 +177,19 @@ randomInt range = do
     put newgen
     return num
 
+randomPlayer :: State StdGen Player
+randomPlayer = do
+    gen <- get
+    let (num, newgen) = randomR (1::Int,2) gen
+    put newgen
+    return $ if num == 1 then L else R
+
 renderFormula :: Formula -> String
 renderFormula formula = case formula of
-    Fprop n   -> "P" ++ show n
+    Fprop pl n -> "P" ++ show pl ++ show n
     Fnot f    -> "-" ++ renderFormula f
     For fs    -> intercalate " v " (map renderFormula fs)
-    Fbox r f  -> "[R" ++ show r ++ "](" ++ renderFormula f ++ ")"
+    Fbox r f  -> "[" ++ show r ++ "](" ++ renderFormula f ++ ")"
 
 simpleOutput :: [Formula] -> String
 simpleOutput fs = unlines $ ["begin"] ++ map ((++ ";") . renderFormula) fs ++ ["end"]
