@@ -4,7 +4,7 @@ where
 
 import System.Random(StdGen,randomR,newStdGen)
 import Control.Monad.State(get,put,State,evalState)
-import Control.Monad(unless,replicateM)
+import Control.Monad(unless,replicateM, when)
 import System.Console.CmdArgs ( summary, (+=), cmdArgs_ )
 import Data.List (intercalate)
 
@@ -15,12 +15,21 @@ data Formula
     | Fnot  Formula
     | For  [Formula]
     | Fbox Player Formula
---  | TODO Nabla
+    | Nabla
    deriving Show
 
 data Player = L | R deriving (Eq, Show)
 
 data Shape = Shp Int [Shape] deriving Show
+
+data FOLFormula
+    = Pred String String
+    | Equal String String
+    | FNot FOLFormula
+    | FOr FOLFormula FOLFormula
+    | FImplies FOLFormula FOLFormula
+    | FForall String FOLFormula
+    deriving Show
 
 main :: IO ()
 main = do params <- cmdArgs_ $ defaultParams += summary header
@@ -32,6 +41,7 @@ runWithParams params =
       frmList <- evalState (generateFormulaList (numinst params) params) `fmap` newStdGen
       let name = getName params
       writeList name (numinst params) frmList
+      when (fol params) $ writeTPTPList name (numinst params) frmList
 
 getName :: Params -> String
 getName params
@@ -39,8 +49,8 @@ getName params
     "C"  ++ show (numclauses params) ++ "-" ++
     "S"  ++ (csize params)           ++ "-" ++
     "GD" ++ show (gdepth params)     ++ "-" ++
-    "NP" ++ show (pvars params)
-
+    "NP" ++ show (pvars params)      ++ "-" ++
+    "PN" ++ show (pnom params)
 
 header :: String
 header = unlines ["lhsgen - Logic of Hide and Seek formulas random generator"]
@@ -115,13 +125,25 @@ it returns the required number of atoms -}
 genProp :: Int -> Params -> Formula -> State StdGen [Formula]
 genProp 0 _ _ = return []
 genProp nump p bannedAtom = do
-       rn  <- randomInt (1,100)
-       res <- genProp (nump-1) p bannedAtom
-       rp <- randomPlayer
-       let avail = takeUsedP rp (replicate (pvars p) 1) (bannedAtom:res)
-           prop = choose avail rn
-       f <- randNeg (Fprop rp prop) (pneg p)
-       return (f:res)
+    rn <- randomInt (1,100)
+    res <- genProp (nump-1) p bannedAtom
+    if rn <= pnom p && not (any hasNabla (bannedAtom:res))
+        then do
+            f <- randNeg Nabla (pneg p)
+            return (f:res)
+        else do
+            rnProp <- randomInt (1,100)
+            rp <- randomPlayer
+            let avail = takeUsedP rp (replicate (pvars p) 1) (bannedAtom:res)
+                prop = choose avail rnProp
+            f <- randNeg (Fprop rp prop) (pneg p)
+            return (f:res)
+
+hasNabla :: Formula -> Bool
+hasNabla Nabla    = True
+hasNabla (Fnot f) = hasNabla f
+hasNabla (For fs) = any hasNabla fs
+hasNabla _        = False
 
 -- takeUsedP : Removes from the bitmap of all possible proposition symbols those already used
 takeUsedP :: Player -> [Int] -> [Formula] -> [Int]
@@ -151,25 +173,6 @@ randNeg:: Formula -> Int -> State StdGen Formula
 randNeg f n = do rn <- randomInt (1,100)
                  return $ if n > rn then f else Fnot f
 
-genDisjunctList :: [Shape] -> Params -> State StdGen [Formula]
-genDisjunctList shapes p = mapM (genDisjunct p (For [])) shapes
-
-generateFormula :: Params -> State StdGen String
-generateFormula p = do
-    shapes <- genShape (numclauses p) (gdepth p) p
-    simpleOutput <$> genDisjunctList shapes p
-
-generateFormulaList :: Int -> Params -> State StdGen [String]
-generateFormulaList n p = replicateM n (generateFormula p)
-
--- writeList : Given a filename, and a list of strings,
---             writes the strings to a file with that name
-writeList :: String -> Int -> [String] -> IO ()
-writeList _ _ [] = return ()
-writeList fname n (f:fl)
-  = do writeFile (fname ++ "." ++ show n ++ ".cnf") f
-       writeList fname (n-1) fl
-
 randomInt :: (Int, Int) -> State StdGen Int
 randomInt range = do
     gen <- get
@@ -184,12 +187,35 @@ randomPlayer = do
     put newgen
     return $ if num == 1 then L else R
 
+genDisjunctList :: [Shape] -> Params -> State StdGen [Formula]
+genDisjunctList shapes p = mapM (genDisjunct p (For [])) shapes
+
+generateFormula :: Params -> State StdGen [Formula]
+generateFormula p = do
+    shapes <- genShape (numclauses p) (gdepth p) p
+    genDisjunctList shapes p
+
+generateFormulaList :: Int -> Params -> State StdGen [[Formula]]
+generateFormulaList n p = replicateM n (generateFormula p)
+
+-- writeList : Given a filename, and a list of strings,
+--             writes the strings to a file with that name
+writeList :: String -> Int -> [[Formula]] -> IO ()
+writeList _ _ [] = return ()
+writeList fname n (f:fl)
+  = do writeFile (fname ++ "." ++ show n ++ ".cnf") (simpleOutput f)
+       writeList fname (n-1) fl
+
+writeTPTPList :: String -> Int -> [[Formula]] -> IO ()
+writeTPTPList = undefined -- TODO
+
 renderFormula :: Formula -> String
 renderFormula formula = case formula of
     Fprop pl n -> "P" ++ show pl ++ show n
     Fnot f    -> "-" ++ renderFormula f
     For fs    -> intercalate " v " (map renderFormula fs)
     Fbox r f  -> "[" ++ show r ++ "](" ++ renderFormula f ++ ")"
+    Nabla ->  "N1"
 
 simpleOutput :: [Formula] -> String
 simpleOutput fs = unlines $ ["begin"] ++ map ((++ ";") . renderFormula) fs ++ ["end"]

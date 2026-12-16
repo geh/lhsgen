@@ -15,6 +15,10 @@ defaultParams = record Params{}
              , pvars         := 5  += name "prop-vars"   += help "Number of prop vars"
              , pneg          := 50 += name "proba-neg"   += help "Probability of a negation"
              , pop           := 50 += name "proba-op"    += help "Probability of an operator"
+             , pnom          := 0  += name "proba-nabla"
+                                   += help "Probability of generating Nabla (N1). 0 disables it."
+             , fol           := False += name "fol" += name "f"
+                                      += help "Also generate FOL translations in TPTP format"
              , hidesummary   := False += name "H" += name "hide-summary" += help "Hide summary of parameters used"
              ]
 
@@ -27,6 +31,8 @@ data Params = Params{
        pvars         ::Int, -- Number of prop vars.
        pneg          ::Int, -- Probability of a negation
        pop           ::Int,  -- Probability of an operator
+       pnom          ::Int,  -- Probability of a nabla
+       fol           ::Bool, -- Also generate FOL translation
        hidesummary   ::Bool  -- Wether to hide or not the summary of parameters used
    } deriving (Show, Data, Typeable)
 

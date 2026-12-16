@@ -2,8 +2,6 @@ Name:                lhsgen
 Version:             1.5.0
 Synopsis:            Random generation of Logic of Hide and Seek formulas
 Category:            Theorem Provers
-License:             GPL
-License-file:        LICENSE
 Homepage:            https://github.com/geh/lhsgen
 Build-type:          Simple
 Cabal-version:       >= 2.0
